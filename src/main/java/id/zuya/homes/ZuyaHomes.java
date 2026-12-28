@@ -13,6 +13,9 @@ import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.ConfigurationSection;
@@ -29,6 +32,8 @@ import java.util.*;
 public final class ZuyaHomes extends JavaPlugin {
     private static final MiniMessage MM = MiniMessage.miniMessage();
     private final Set<UUID> teleporting = new HashSet<>();
+    private final Map<UUID, Location> previous = new HashMap<>();
+    private final Map<UUID, Long> cooldowns = new HashMap<>();
     private File file;
     private YamlConfiguration data;
 
@@ -43,21 +48,48 @@ public final class ZuyaHomes extends JavaPlugin {
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) {
             sender.sendMessage("Hanya untuk pemain.");
-        } else if (args.length > 0) {
-            teleport(p, args[0].toLowerCase(Locale.ROOT));
-        } else {
-            openMenu(p);
+            return true;
+        }
+        String arg = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : null;
+        switch (cmd.getName()) {
+            case "sethome" -> create(p, arg == null ? "home" : arg);
+            case "delhome" -> {
+                if (arg != null && homes(p).contains(arg)) openDelete(p, arg);
+                else msg(p, "<red>Pakai: /delhome <nama home>");
+            }
+            case "back" -> {
+                Location last = previous.get(p.getUniqueId());
+                if (last == null) msg(p, "<red>Belum ada lokasi sebelumnya.");
+                else travel(p, last, "lokasi sebelumnya");
+            }
+            default -> {
+                if (arg == null) openMenu(p);
+                else teleport(p, arg);
+            }
         }
         return true;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command cmd, String label, String[] args) {
+        if (!(sender instanceof Player p) || args.length != 1 || cmd.getName().equals("back")) return List.of();
+        String typed = args[0].toLowerCase(Locale.ROOT);
+        return homes(p).stream().filter(n -> n.startsWith(typed)).toList();
     }
 
     private void openMenu(Player p) {
         Set<String> homes = homes(p);
         List<ActionButton> buttons = new ArrayList<>();
-        for (String name : homes) {
-            buttons.add(button("<aqua>⌂ " + name, "Kelola home ini", (v, a) -> openHome(p, name)));
+        List<String> sorted = new ArrayList<>(homes);
+        sorted.sort(Comparator.comparing((String n) -> !favorites(p).contains(n)).thenComparing(n -> n));
+        for (String name : sorted) {
+            buttons.add(button((favorites(p).contains(name) ? "<gold>★ " : "<aqua>⌂ ") + name, "Kelola home ini", (v, a) -> openHome(p, name)));
         }
         buttons.add(button("<green>✚ Home baru", "Simpan lokasi sekarang", (v, a) -> openCreate(p)));
+        if (previous.containsKey(p.getUniqueId())) {
+            buttons.add(button("<yellow>↩ Kembali", "Ke lokasi sebelum teleport",
+                (v, a) -> travel(p, previous.get(p.getUniqueId()), "lokasi sebelumnya")));
+        }
 
         show(p, base("<gradient:#00e5ff:#b388ff><bold>ZUYA HOMES",
                 "<gray>Slot terpakai\n<aqua>" + "■".repeat(homes.size()) + "<dark_gray>"
@@ -70,19 +102,67 @@ public final class ZuyaHomes extends JavaPlugin {
     private void openHome(Player p, String name) {
         Location l = location(p, name);
         if (l == null) { openMenu(p); return; }
-        String info = "<gray>Dunia: <white>" + l.getWorld().getName()
-            + "\n<gray>XYZ: <white>" + l.getBlockX() + ", " + l.getBlockY() + ", " + l.getBlockZ();
-        show(p, base("<gradient:#00e5ff:#b388ff><bold>" + name, info, Material.RED_BED).build(),
+        boolean fav = favorites(p).contains(name);
+        String dimension = l.getWorld().getEnvironment() == World.Environment.NETHER ? "<red>Nether"
+            : l.getWorld().getEnvironment() == World.Environment.THE_END ? "<light_purple>The End"
+            : "<green>Overworld";
+        show(p, base("<gradient:#00e5ff:#b388ff><bold>" + name, "<gray>Dimensi: " + dimension, Material.RED_BED).build(),
             DialogType.multiAction(List.of(
                 button("<green>➤ Teleport", "Pergi ke sini", (v, a) -> teleport(p, name)),
+                button(fav ? "<gray>☆ Lepas favorit" : "<gold>★ Favorit", "Favorit tampil paling atas", (v, a) -> {
+                    setFavorite(p, name, !fav);
+                    openHome(p, name);
+                }),
+                button("<aqua>⟳ Pindahkan", "Ganti ke lokasi kamu sekarang", (v, a) -> openMove(p, name)),
+                button("<yellow>✎ Ganti nama", "Ubah nama home", (v, a) -> openRename(p, name)),
                 button("<red>✖ Hapus", "Hapus home", (v, a) -> openDelete(p, name))
-            )).columns(2).exitAction(button("<gray>← Kembali", "Ke menu", (v, a) -> openMenu(p))).build());
+            )).columns(2).exitAction(button("<gray>← Menu", "Ke menu", (v, a) -> openMenu(p))).build());
+    }
+
+    private void openMove(Player p, String name) {
+        show(p, base("<aqua><bold>Pindahkan " + name + "?", "<gray>Lokasi lama akan diganti.", Material.ENDER_PEARL).build(),
+            DialogType.confirmation(
+                button("<green>Ya, pindahkan", "Pakai lokasi sekarang", (v, a) -> {
+                    if (homes(p).contains(name)) {
+                        data.set(p.getUniqueId() + "." + name, p.getLocation());
+                        save();
+                        msg(p, "<green>Lokasi " + name + " diperbarui.");
+                    }
+                    openMenu(p);
+                }),
+                button("<gray>Batal", "Kembali", (v, a) -> openHome(p, name))));
+    }
+
+    private void openRename(Player p, String old) {
+        DialogBase base = base("<yellow><bold>Ganti Nama", "<gray>Huruf, angka, _ (maks 16)", Material.NAME_TAG)
+            .inputs(List.of(DialogInput.text("name", mm("Nama baru")).maxLength(16).build()))
+            .build();
+        show(p, base, DialogType.confirmation(
+            button("<green>Simpan", "Ganti nama", (v, a) -> rename(p, old, v.getText("name"))),
+            button("<gray>Batal", "Kembali", (v, a) -> openHome(p, old))));
+    }
+
+    private void rename(Player p, String old, String input) {
+        String name = input == null ? "" : input.toLowerCase(Locale.ROOT);
+        Location l = location(p, old);
+        if (l == null || !name.matches("[a-z0-9_]{1,16}") || homes(p).contains(name)) {
+            msg(p, "<red>Nama tidak valid atau sudah dipakai.");
+            return;
+        }
+        boolean fav = favorites(p).contains(old);
+        setFavorite(p, old, false);
+        data.set(p.getUniqueId() + "." + old, null);
+        data.set(p.getUniqueId() + "." + name, l);
+        setFavorite(p, name, fav);
+        save();
+        openHome(p, name);
     }
 
     private void openDelete(Player p, String name) {
         show(p, base("<red><bold>Hapus " + name + "?", "<gray>Tidak bisa dibatalkan.", Material.TNT).build(),
             DialogType.confirmation(
                 button("<red>Ya, hapus", "Hapus permanen", (v, a) -> {
+                    setFavorite(p, name, false);
                     data.set(p.getUniqueId() + "." + name, null);
                     save();
                     openMenu(p);
@@ -117,20 +197,55 @@ public final class ZuyaHomes extends JavaPlugin {
 
     private void teleport(Player p, String name) {
         Location target = location(p, name);
-        if (target == null) { msg(p, "<red>Home tidak ditemukan."); return; }
-        if (!teleporting.add(p.getUniqueId())) { msg(p, "<red>Teleport sedang berjalan."); return; }
+        if (target == null) msg(p, "<red>Home tidak ditemukan.");
+        else travel(p, target, name);
+    }
+
+    private void travel(Player p, Location target, String label) {
+        UUID id = p.getUniqueId();
+        long wait = (cooldowns.getOrDefault(id, 0L) - System.currentTimeMillis() + 999) / 1000;
+        if (wait > 0) { msg(p, "<red>Tunggu " + wait + " detik lagi."); return; }
+        if (!teleporting.add(id)) { msg(p, "<red>Teleport sedang berjalan."); return; }
 
         Location start = p.getLocation();
-        int delay = Math.max(0, getConfig().getInt("teleport-delay"));
-        msg(p, "<yellow>Teleport dalam " + delay + " detik, jangan bergerak.");
-        p.getScheduler().runDelayed(this, task -> {
-            teleporting.remove(p.getUniqueId());
+        int[] left = {Math.max(0, getConfig().getInt("teleport-delay"))};
+        p.getScheduler().runAtFixedRate(this, task -> {
             if (!p.getWorld().equals(start.getWorld()) || p.getLocation().distanceSquared(start) > 0.5) {
-                msg(p, "<red>Teleport batal karena kamu bergerak.");
+                title(p, "<red><bold>BATAL", "<gray>Kamu bergerak");
+            } else if (left[0] > 0) {
+                title(p, "<gradient:#00e5ff:#b388ff><bold>" + left[0]--, "<gray>Teleport ke <white>" + label + "<gray>, jangan bergerak");
+                p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.6f, 1.5f);
+                p.getWorld().spawnParticle(Particle.PORTAL, p.getLocation().add(0, 1, 0), 40);
+                return;
             } else {
-                p.teleportAsync(target);
+                previous.put(id, p.getLocation());
+                cooldowns.put(id, System.currentTimeMillis() + getConfig().getInt("teleport-cooldown", 10) * 1000L);
+                p.teleportAsync(target).thenAccept(ok -> {
+                    if (!ok) return;
+                    title(p, "<green><bold>SAMPAI", "<gray>" + label);
+                    p.playSound(p.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1f);
+                });
             }
-        }, () -> teleporting.remove(p.getUniqueId()), Math.max(1, delay * 20L));
+            teleporting.remove(id);
+            task.cancel();
+        }, () -> teleporting.remove(id), 1L, 20L);
+    }
+
+    private static void title(Player p, String main, String sub) {
+        p.showTitle(net.kyori.adventure.title.Title.title(mm(main), mm(sub),
+            net.kyori.adventure.title.Title.Times.times(Duration.ZERO, Duration.ofMillis(1200), Duration.ofMillis(250))));
+    }
+
+    private List<String> favorites(Player p) {
+        return data.getStringList("favorites." + p.getUniqueId());
+    }
+
+    private void setFavorite(Player p, String name, boolean on) {
+        List<String> list = new ArrayList<>(favorites(p));
+        list.remove(name);
+        if (on) list.add(name);
+        data.set("favorites." + p.getUniqueId(), list);
+        save();
     }
 
     private Set<String> homes(Player p) {
