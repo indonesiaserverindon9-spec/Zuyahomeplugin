@@ -52,10 +52,11 @@ public final class ZuyaHomes extends JavaPlugin {
         }
         String arg = args.length > 0 ? args[0].toLowerCase(Locale.ROOT) : null;
         switch (cmd.getName()) {
-            case "sethome" -> create(p, arg == null ? "home" : arg);
+            case "sethome" -> setHome(p, args);
             case "delhome" -> {
-                if (arg != null && homes(p).contains(arg)) openDelete(p, arg);
-                else msg(p, "<red>Pakai: /delhome <nama home>");
+                String found = arg == null ? null : resolve(p, arg);
+                if (found != null) openDelete(p, found);
+                else msg(p, "<red>Pakai: /delhome <nama atau nomor slot>");
             }
             case "back" -> {
                 Location last = previous.get(p.getUniqueId());
@@ -64,7 +65,11 @@ public final class ZuyaHomes extends JavaPlugin {
             }
             default -> {
                 if (arg == null) openMenu(p);
-                else teleport(p, arg);
+                else {
+                    String found = resolve(p, arg);
+                    if (found != null) teleport(p, found);
+                    else msg(p, "<red>Home tidak ditemukan.");
+                }
             }
         }
         return true;
@@ -78,23 +83,29 @@ public final class ZuyaHomes extends JavaPlugin {
     }
 
     private void openMenu(Player p) {
-        Set<String> homes = homes(p);
+        Map<Integer, String> slots = slots(p);
         List<ActionButton> buttons = new ArrayList<>();
-        List<String> sorted = new ArrayList<>(homes);
-        sorted.sort(Comparator.comparing((String n) -> !favorites(p).contains(n)).thenComparing(n -> n));
-        for (String name : sorted) {
-            buttons.add(button((favorites(p).contains(name) ? "<gold>★ " : "") + sprite(p, name) + " <aqua>" + name, "Kelola home ini", (v, a) -> openHome(p, name)));
+        for (int i = 1; i <= limit(); i++) {
+            int slot = i;
+            String name = slots.get(slot);
+            if (name == null) {
+                buttons.add(button("<white>New Home", "Slot " + slot + ": simpan lokasi sekarang", 70, (v, a) -> {
+                    create(p, unique(p, "home" + slot), slot);
+                    openMenu(p);
+                }));
+            } else {
+                String shown = name.equals("home" + slot) ? "Home " + slot
+                    : Character.toUpperCase(name.charAt(0)) + name.substring(1);
+                String mark = favorites(p).contains(name) ? "<gold>★" : data.contains(iconPath(p, name)) ? sprite(p, name) + " " : "";
+                buttons.add(button(mark + "<white>" + shown, "Slot " + slot + ": " + name, 70, (v, a) -> openHome(p, name)));
+            }
         }
-        buttons.add(button("<green>✚ Home baru", "Simpan lokasi sekarang", (v, a) -> openCreate(p)));
-        if (previous.containsKey(p.getUniqueId())) {
-            buttons.add(button("<yellow>↩ Kembali", "Ke lokasi sebelum teleport",
-                (v, a) -> travel(p, previous.get(p.getUniqueId()), "lokasi sebelumnya")));
-        }
-
-        show(p, base("<gradient:#00e5ff:#b388ff><bold>ZUYA HOMES",
-                "<gray>Home tersimpan: <white>" + homes.size() + "/" + limit(), Material.COMPASS).build(),
-            DialogType.multiAction(buttons).columns(2)
-                .exitAction(ActionButton.builder(mm("<red>Tutup")).build()).build());
+        DialogBase base = DialogBase.builder(mm("<white>MANAJEMEN HOME (MAX " + limit() + ")"))
+            .body(List.of(DialogBody.plainMessage(
+                mm("<gray>Klik slot untuk menyimpan lokasi atau teleport."))))
+            .build();
+        show(p, base, DialogType.multiAction(buttons).columns(5)
+            .exitAction(ActionButton.builder(mm("Close")).width(200).build()).build());
     }
 
     private void openHome(Player p, String name) {
@@ -107,7 +118,7 @@ public final class ZuyaHomes extends JavaPlugin {
         show(p, base("<gradient:#00e5ff:#b388ff><bold>" + name, "<gray>Dimensi: " + dimension, icon(p, name)).build(),
             DialogType.multiAction(List.of(
                 button("<green>➤ Teleport", "Pergi ke sini", (v, a) -> teleport(p, name)),
-                button(fav ? "<gray>☆ Lepas favorit" : "<gold>★ Favorit", "Favorit tampil paling atas", (v, a) -> {
+                button(fav ? "<gray>☆ Lepas favorit" : "<gold>★ Favorit", "Tandai dengan bintang", (v, a) -> {
                     setFavorite(p, name, !fav);
                     openHome(p, name);
                 }),
@@ -217,7 +228,7 @@ public final class ZuyaHomes extends JavaPlugin {
     private void rename(Player p, String old, String input) {
         String name = input == null ? "" : input.toLowerCase(Locale.ROOT);
         Location l = location(p, old);
-        if (l == null || !name.matches("[a-z0-9_]{1,16}") || homes(p).contains(name)) {
+        if (l == null || !name.matches("[a-z0-9_]{1,16}") || name.matches("\\d+") || homes(p).contains(name)) {
             msg(p, "<red>Nama tidak valid atau sudah dipakai.");
             return;
         }
@@ -225,6 +236,9 @@ public final class ZuyaHomes extends JavaPlugin {
         setFavorite(p, old, false);
         data.set(iconPath(p, name), data.getString(iconPath(p, old)));
         data.set(iconPath(p, old), null);
+        String slots = "slots." + p.getUniqueId() + ".";
+        data.set(slots + name, data.getInt(slots + old));
+        data.set(slots + old, null);
         data.set(p.getUniqueId() + "." + old, null);
         data.set(p.getUniqueId() + "." + name, l);
         setFavorite(p, name, fav);
@@ -238,6 +252,7 @@ public final class ZuyaHomes extends JavaPlugin {
                 button("<red>Ya, hapus", "Hapus permanen", (v, a) -> {
                     setFavorite(p, name, false);
                     data.set(iconPath(p, name), null);
+                    data.set("slots." + p.getUniqueId() + "." + name, null);
                     data.set(p.getUniqueId() + "." + name, null);
                     save();
                     openMenu(p);
@@ -245,29 +260,65 @@ public final class ZuyaHomes extends JavaPlugin {
                 button("<gray>Batal", "Kembali", (v, a) -> openHome(p, name))));
     }
 
-    private void openCreate(Player p) {
-        DialogBase base = base("<green><bold>Home Baru", "<gray>Huruf, angka, _ (maks 16)", Material.OAK_SIGN)
-            .inputs(List.of(DialogInput.text("name", mm("Nama home")).maxLength(16).build()))
-            .build();
-        show(p, base, DialogType.confirmation(
-            button("<green>Simpan", "Simpan lokasi", (v, a) -> create(p, v.getText("name"))),
-            button("<gray>Batal", "Kembali", (v, a) -> openMenu(p))));
+    private Map<Integer, String> slots(Player p) {
+        Map<Integer, String> result = new TreeMap<>();
+        List<String> without = new ArrayList<>();
+        for (String name : homes(p)) {
+            int slot = data.getInt("slots." + p.getUniqueId() + "." + name, 0);
+            if (slot < 1 || result.containsKey(slot)) without.add(name);
+            else result.put(slot, name);
+        }
+        int free = 1;
+        for (String name : without) {
+            while (result.containsKey(free)) free++;
+            result.put(free, name);
+            data.set("slots." + p.getUniqueId() + "." + name, free);
+        }
+        if (!without.isEmpty()) save();
+        return result;
     }
 
-    private void create(Player p, String input) {
-        String name = input == null ? "" : input.toLowerCase(Locale.ROOT);
-        if (!name.matches("[a-z0-9_]{1,16}")) {
-            msg(p, "<red>Nama tidak valid.");
-        } else if (homes(p).contains(name)) {
-            msg(p, "<red>Nama sudah dipakai.");
-        } else if (homes(p).size() >= limit()) {
-            msg(p, "<red>Slot home penuh.");
-        } else {
-            data.set(p.getUniqueId() + "." + name, p.getLocation());
-            save();
-            msg(p, "<green>Home " + name + " disimpan.");
-            openMenu(p);
+    private String resolve(Player p, String arg) {
+        if (homes(p).contains(arg)) return arg;
+        return arg.matches("\\d{1,3}") ? slots(p).get(Integer.parseInt(arg)) : null;
+    }
+
+    private String unique(Player p, String wanted) {
+        String name = wanted;
+        for (int i = 2; homes(p).contains(name); i++) name = wanted + "_" + i;
+        return name;
+    }
+
+    private void setHome(Player p, String[] args) {
+        Map<Integer, String> slots = slots(p);
+        boolean numbered = args.length > 0 && args[0].matches("\\d{1,3}");
+        int slot = 1;
+        if (numbered) slot = Integer.parseInt(args[0]);
+        else while (slots.containsKey(slot)) slot++;
+        if (slot < 1 || slot > limit()) {
+            msg(p, "<red>Slot harus 1 sampai " + limit() + ".");
+            return;
         }
+        int index = numbered ? 1 : 0;
+        String wanted = args.length > index ? args[index].toLowerCase(Locale.ROOT) : "home" + slot;
+        if (!wanted.matches("[a-z0-9_]{1,13}") || wanted.matches("\\d+")) {
+            msg(p, "<red>Nama 1-13 karakter: huruf, angka, _ (bukan angka saja).");
+        } else if (slots.containsKey(slot)) {
+            msg(p, "<red>Slot " + slot + " sudah berisi " + slots.get(slot) + ". Hapus dulu: /delhome " + slot);
+        } else {
+            create(p, unique(p, wanted), slot);
+        }
+    }
+
+    private void create(Player p, String name, int slot) {
+        if (slots(p).containsKey(slot)) {
+            msg(p, "<red>Slot sudah terisi.");
+            return;
+        }
+        data.set(p.getUniqueId() + "." + name, p.getLocation());
+        data.set("slots." + p.getUniqueId() + "." + name, slot);
+        save();
+        msg(p, "<green>" + name + " disimpan di slot " + slot + ".");
     }
 
     private void teleport(Player p, String name) {
@@ -351,8 +402,12 @@ public final class ZuyaHomes extends JavaPlugin {
     }
 
     private static ActionButton button(String label, String tip, DialogActionCallback cb) {
+        return button(label, tip, 150, cb);
+    }
+
+    private static ActionButton button(String label, String tip, int width, DialogActionCallback cb) {
         ClickCallback.Options opts = ClickCallback.Options.builder().uses(1).lifetime(Duration.ofMinutes(5)).build();
-        return ActionButton.builder(mm(label)).tooltip(mm(tip)).width(150)
+        return ActionButton.builder(mm(label)).tooltip(mm(tip)).width(width)
             .action(DialogAction.customClick(cb, opts)).build();
     }
 
