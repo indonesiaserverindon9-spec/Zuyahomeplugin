@@ -83,7 +83,7 @@ public final class ZuyaHomes extends JavaPlugin {
         List<String> sorted = new ArrayList<>(homes);
         sorted.sort(Comparator.comparing((String n) -> !favorites(p).contains(n)).thenComparing(n -> n));
         for (String name : sorted) {
-            buttons.add(button((favorites(p).contains(name) ? "<gold>★ " : "<aqua>⌂ ") + name, "Kelola home ini", (v, a) -> openHome(p, name)));
+            buttons.add(button((favorites(p).contains(name) ? "<gold>★ " : "") + sprite(p, name) + " <aqua>" + name, "Kelola home ini", (v, a) -> openHome(p, name)));
         }
         buttons.add(button("<green>✚ Home baru", "Simpan lokasi sekarang", (v, a) -> openCreate(p)));
         if (previous.containsKey(p.getUniqueId())) {
@@ -92,9 +92,7 @@ public final class ZuyaHomes extends JavaPlugin {
         }
 
         show(p, base("<gradient:#00e5ff:#b388ff><bold>ZUYA HOMES",
-                "<gray>Slot terpakai\n<aqua>" + "■".repeat(homes.size()) + "<dark_gray>"
-                    + "■".repeat(Math.max(0, getConfig().getInt("max-homes") - homes.size()))
-                    + " <white>" + homes.size() + "/" + getConfig().getInt("max-homes"), Material.COMPASS).build(),
+                "<gray>Home tersimpan: <white>" + homes.size() + "/" + getConfig().getInt("max-homes"), Material.COMPASS).build(),
             DialogType.multiAction(buttons).columns(2)
                 .exitAction(ActionButton.builder(mm("<red>Tutup")).build()).build());
     }
@@ -106,7 +104,7 @@ public final class ZuyaHomes extends JavaPlugin {
         String dimension = l.getWorld().getEnvironment() == World.Environment.NETHER ? "<red>Nether"
             : l.getWorld().getEnvironment() == World.Environment.THE_END ? "<light_purple>The End"
             : "<green>Overworld";
-        show(p, base("<gradient:#00e5ff:#b388ff><bold>" + name, "<gray>Dimensi: " + dimension, Material.RED_BED).build(),
+        show(p, base("<gradient:#00e5ff:#b388ff><bold>" + name, "<gray>Dimensi: " + dimension, icon(p, name)).build(),
             DialogType.multiAction(List.of(
                 button("<green>➤ Teleport", "Pergi ke sini", (v, a) -> teleport(p, name)),
                 button(fav ? "<gray>☆ Lepas favorit" : "<gold>★ Favorit", "Favorit tampil paling atas", (v, a) -> {
@@ -115,8 +113,62 @@ public final class ZuyaHomes extends JavaPlugin {
                 }),
                 button("<aqua>⟳ Pindahkan", "Ganti ke lokasi kamu sekarang", (v, a) -> openMove(p, name)),
                 button("<yellow>✎ Ganti nama", "Ubah nama home", (v, a) -> openRename(p, name)),
+                button("<light_purple>❖ Ikon", "Ganti ikon home", (v, a) -> openIcon(p, name)),
                 button("<red>✖ Hapus", "Hapus home", (v, a) -> openDelete(p, name))
             )).columns(2).exitAction(button("<gray>← Menu", "Ke menu", (v, a) -> openMenu(p))).build());
+    }
+
+    private void openIcon(Player p, String name) {
+        DialogBase base = base("<light_purple><bold>Ikon " + name,
+                "<gray>Ketik nama item/block (contoh: diamond, tnt)\n<gray>atau pegang itemnya di tangan.", icon(p, name))
+            .inputs(List.of(DialogInput.text("item", mm("Nama item")).maxLength(64).build()))
+            .build();
+        show(p, base, DialogType.multiAction(List.of(
+                button("<green>✔ Pakai nama", "Gunakan nama yang diketik", (v, a) -> {
+                    String typed = v.getText("item");
+                    setIcon(p, name, typed == null || typed.isBlank() ? null
+                        : Material.matchMaterial(typed.trim().replace(' ', '_')));
+                }),
+                button("<aqua>✋ Item di tangan", "Gunakan item yang dipegang",
+                    (v, a) -> setIcon(p, name, p.getInventory().getItemInMainHand().getType()))
+            )).columns(2).exitAction(button("<gray>← Kembali", "Ke home", (v, a) -> openHome(p, name))).build());
+    }
+
+    private void setIcon(Player p, String name, Material m) {
+        if (m == null || m.isAir() || !m.isItem()) {
+            msg(p, "<red>Item tidak ditemukan.");
+        } else if (homes(p).contains(name)) {
+            data.set(iconPath(p, name), m.name());
+            save();
+            msg(p, "<green>Ikon " + name + " diganti.");
+        }
+        openHome(p, name);
+    }
+
+    private static String iconPath(Player p, String name) {
+        return "icons." + p.getUniqueId() + "." + name;
+    }
+
+    private Material icon(Player p, String name) {
+        Material m = Material.matchMaterial(data.getString(iconPath(p, name), "RED_BED"));
+        return m != null && m.isItem() ? m : Material.RED_BED;
+    }
+
+    private String sprite(Player p, String name) {
+        if (!data.contains(iconPath(p, name))) return "<aqua>⌂";
+        Material m = icon(p, name);
+        String key = m.getKey().getKey();
+        String block = switch (m) {
+            case GRASS_BLOCK -> "grass_block_side";
+            case TNT -> "tnt_side";
+            case CRAFTING_TABLE -> "crafting_table_front";
+            case FURNACE -> "furnace_front";
+            default -> key;
+        };
+        String tag = m.isBlock()
+            ? "<sprite:\"minecraft:blocks\":\"block/" + block + "\">"
+            : "<sprite:\"minecraft:items\":\"item/" + key + "\">";
+        return "<white>" + tag + "</white>";
     }
 
     private void openMove(Player p, String name) {
@@ -151,6 +203,8 @@ public final class ZuyaHomes extends JavaPlugin {
         }
         boolean fav = favorites(p).contains(old);
         setFavorite(p, old, false);
+        data.set(iconPath(p, name), data.getString(iconPath(p, old)));
+        data.set(iconPath(p, old), null);
         data.set(p.getUniqueId() + "." + old, null);
         data.set(p.getUniqueId() + "." + name, l);
         setFavorite(p, name, fav);
@@ -163,6 +217,7 @@ public final class ZuyaHomes extends JavaPlugin {
             DialogType.confirmation(
                 button("<red>Ya, hapus", "Hapus permanen", (v, a) -> {
                     setFavorite(p, name, false);
+                    data.set(iconPath(p, name), null);
                     data.set(p.getUniqueId() + "." + name, null);
                     save();
                     openMenu(p);
