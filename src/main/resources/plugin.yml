@@ -1,0 +1,9 @@
+name: ZuyaHomes
+version: 1.0.0
+main: id.zuya.homes.ZuyaHomes
+api-version: '1.21.11'
+commands:
+  home:
+    description: Buka menu home
+    usage: /home [nama]
+    aliases: [homes, zhome]
