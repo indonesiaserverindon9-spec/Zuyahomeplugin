@@ -92,7 +92,7 @@ public final class ZuyaHomes extends JavaPlugin {
         }
 
         show(p, base("<gradient:#00e5ff:#b388ff><bold>ZUYA HOMES",
-                "<gray>Home tersimpan: <white>" + homes.size() + "/" + getConfig().getInt("max-homes"), Material.COMPASS).build(),
+                "<gray>Home tersimpan: <white>" + homes.size() + "/" + limit(), Material.COMPASS).build(),
             DialogType.multiAction(buttons).columns(2)
                 .exitAction(ActionButton.builder(mm("<red>Tutup")).build()).build());
     }
@@ -154,6 +154,10 @@ public final class ZuyaHomes extends JavaPlugin {
         return m != null && m.isItem() ? m : Material.RED_BED;
     }
 
+    private int limit() {
+        return getConfig().getInt("home-limit", 100);
+    }
+
     private String sprite(Player p, String name) {
         if (!data.contains(iconPath(p, name))) return "<aqua>⌂";
         Material m = icon(p, name);
@@ -163,12 +167,28 @@ public final class ZuyaHomes extends JavaPlugin {
             case TNT -> "tnt_side";
             case CRAFTING_TABLE -> "crafting_table_front";
             case FURNACE -> "furnace_front";
+            case COMMAND_BLOCK -> "command_block_front";
+            case CHAIN_COMMAND_BLOCK -> "chain_command_block_front";
+            case REPEATING_COMMAND_BLOCK -> "repeating_command_block_front";
+            case BARREL, PUMPKIN, MELON -> key + "_side";
+            case STONE, DIRT, COBBLESTONE, SAND, GRAVEL, BEDROCK, OBSIDIAN, GLASS, BRICKS,
+                 GLOWSTONE, NETHERRACK, END_STONE, DEEPSLATE, BOOKSHELF, SPONGE, DIAMOND_BLOCK,
+                 GOLD_BLOCK, IRON_BLOCK, EMERALD_BLOCK, NETHERITE_BLOCK, LAPIS_BLOCK,
+                 REDSTONE_BLOCK, COAL_BLOCK -> key;
+            default -> key.matches(".*(_wool|_planks|_concrete|_concrete_powder|_terracotta|_ore|_log|_leaves|_glass)") ? key : null;
+        };
+        if (m.isBlock()) {
+            return block == null ? "<aqua>⌂" : "<white><sprite:\"minecraft:blocks\":\"block/" + block + "\"></white>";
+        }
+        String item = switch (m) {
+            case COMPASS -> "compass_16";
+            case RECOVERY_COMPASS -> "recovery_compass_16";
+            case CLOCK -> "clock_00";
+            case CROSSBOW -> "crossbow_standby";
+            case SHIELD -> null;
             default -> key;
         };
-        String tag = m.isBlock()
-            ? "<sprite:\"minecraft:blocks\":\"block/" + block + "\">"
-            : "<sprite:\"minecraft:items\":\"item/" + key + "\">";
-        return "<white>" + tag + "</white>";
+        return item == null ? "<aqua>⌂" : "<white><sprite:\"minecraft:items\":\"item/" + item + "\"></white>";
     }
 
     private void openMove(Player p, String name) {
@@ -240,7 +260,7 @@ public final class ZuyaHomes extends JavaPlugin {
             msg(p, "<red>Nama tidak valid.");
         } else if (homes(p).contains(name)) {
             msg(p, "<red>Nama sudah dipakai.");
-        } else if (homes(p).size() >= getConfig().getInt("max-homes")) {
+        } else if (homes(p).size() >= limit()) {
             msg(p, "<red>Slot home penuh.");
         } else {
             data.set(p.getUniqueId() + "." + name, p.getLocation());
@@ -263,7 +283,7 @@ public final class ZuyaHomes extends JavaPlugin {
         if (!teleporting.add(id)) { msg(p, "<red>Teleport sedang berjalan."); return; }
 
         Location start = p.getLocation();
-        int[] left = {Math.max(0, getConfig().getInt("teleport-delay"))};
+        int[] left = {5};
         p.getScheduler().runAtFixedRate(this, task -> {
             if (!p.getWorld().equals(start.getWorld()) || p.getLocation().distanceSquared(start) > 0.5) {
                 title(p, "<red><bold>BATAL", "<gray>Kamu bergerak");
@@ -274,7 +294,7 @@ public final class ZuyaHomes extends JavaPlugin {
                 return;
             } else {
                 previous.put(id, p.getLocation());
-                cooldowns.put(id, System.currentTimeMillis() + getConfig().getInt("teleport-cooldown", 10) * 1000L);
+                cooldowns.put(id, System.currentTimeMillis() + 5000L);
                 p.teleportAsync(target).thenAccept(ok -> {
                     if (!ok) return;
                     title(p, "<green><bold>SAMPAI", "<gray>" + label);
